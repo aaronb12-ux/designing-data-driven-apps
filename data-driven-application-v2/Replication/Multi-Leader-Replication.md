@@ -1,57 +1,126 @@
-Multi Leader Replication
+# Multi-Leader Replication
 
-A natural extension of the single-leader replication model is to allow more than one node to accept writes -> This is known as multi-leader configuration.
-The replication still happens the same way: each node that processes a write must forward that data change to all the other nodes. The leader simultaneously acts as a follower
-to the other leaders.
+A natural extension of single-leader replication is to allow more than one node to accept writes. This is known as a multi-leader configuration.
 
+Replication still works the same way: Each node that processes a write must forward that data change to all the other nodes. Each leader simultaneously acts as a follower to the other leaders.
 
-# Geographically Distributed Operation
+## 1. Geographically Distributed Operation
 
-A geographically disributed setup is when you have a database with replicas in several regions (because you can tolerate the failure of an entire region, or perhaps for proximity with your users)
+A geographically distributed setup has database replicas in several regions. Reasons include tolerating the failure of an entire region and keeping data close to users.
 
-<img width="338" height="212" alt="Screenshot 2026-11-25 at 2 27 48 AM" src="https://github.com/user-attachments/assets/197f351c-1fe6-4e02-8ae3-aee201006a30" />
+<img width="338" height="212" alt="Multi-leader replication with a leader in each region replicating to the leaders in other regions" src="https://github.com/user-attachments/assets/197f351c-1fe6-4e02-8ae3-aee201006a30" />
 
-The photo above shows how between regions, each leader replicates its changes to the leaders in other regions.
+In the diagram, each region's leader replicates its changes to the leaders in the other regions.
 
-  Performance:
-      In a multi-leader configuration, every write can be processed in the local region, and then replicated asynchronously to the other regions. Thus, the
-      inter-region network delay is hidden from users, which means the perceived performance may be better.
+### Benefits
 
-  Tolerance of Regional Outages:
-      In multi-leader configuration, each region can continue operating independently of the others, and replication catches up when the offline region comes back online.
+- Performance: Every write can be processed in the local region, then replicated asynchronously to the other regions. The inter-region network delay is hidden from users, so perceived performance may be better.
+- Tolerance of regional outages: Each region can continue operating independently of the others. Replication catches up when the offline region comes back online.
+- Tolerance of network problems: With asynchronous replication, each region's leader can keep processing writes during a temporary network interruption.
 
-  Tolerance of Network Problems:
-      A multi-leader configuration with asynchronous replication can tolerate network problems better; during a temporary network interruption, each region's leader can continue independently processing writes
+### The Main Downside: Weaker Consistency
 
-  Consistency
-      The biggest downside of multi-leader systems is that the consistency they can achieve is much weaker. For example, you can't guarauntee that a bank account won't go negative or that a username is unique; it's always possible
-      for different leaders to process writes that are individually fine (payout out some of the money in an account, registering a particular username) but that violate the constraint when taken together with another write on another leader.
+The biggest downside of multi-leader systems is that the consistency they can achieve is much weaker.
 
-      This is a fundamental limitation of distributed systems.
+For example, you cannot guarantee that:
 
+- A bank account will not go negative.
+- A username is unique.
 
-  Multileader replication is less common than single leader replication, but it's still supported by many databases, including MySQL, Oracle, SQL Server.
+Different leaders can process writes that are individually valid but violate a constraint when combined. Examples are withdrawing some of the money in an account and registering a particular username.
 
-    ## Multi-leader Replication Topologies
+> Each leader can only check a constraint against the data it currently has. It cannot see writes that other leaders have accepted but not yet replicated.
 
-      A replication topology describes the communication paths along which writes are propagated from one node to another.  If there
-      are multiple leaders, various topologies are possible.
+This is a fundamental limitation of distributed systems.
 
-  <img width="367" height="136" alt="Screenshot 2026-11-25 at 2 43 33 AM" src="https://github.com/user-attachments/assets/9a9963f4-a842-40f6-b104-f23028c3337b" />
+Multi-leader replication is less common than single-leader replication, but many databases support it, including MySQL, Oracle, and SQL Server.
 
-      In circular and star topologies, a write may need to pass through several nodes before it reaches all replicas, and because of this, nodes need to forward data changes they receive from other nodes
-      And to prevent infinite replication loops, each node is given a unique identifier, and in the replication log, each write is tagged with the identifiers
-      of all the nodes it has passed through.
+## 2. Multi-Leader Replication Topologies
 
-      When a node receives a data change that is tagged with its own identifier, the data change is ignored, because the node knows that is has already been processed.
+A replication topology describes the communication paths along which writes are propagated from one node to another. With multiple leaders, several topologies are possible.
 
+<img width="367" height="136" alt="Circular, star, and all-to-all replication topologies" src="https://github.com/user-attachments/assets/9a9963f4-a842-40f6-b104-f23028c3337b" />
 
-      ## Problems With Different Topologies
+### Preventing Infinite Replication Loops
 
-      If an error occurs in circular and star topologies, it sets back the update of all other laders.
-      In all to all topologies, some network links may be faster than others, with the result that some replication messages may "overtake" others, as shown below.
+In circular and star topologies, a write may need to pass through several nodes before it reaches all replicas. Nodes therefore have to forward data changes they receive from other nodes.
 
+To prevent infinite replication loops:
 
-<img width="605" height="353" alt="Screenshot 2026-11-25 at 2 49 00 AM" src="https://github.com/user-attachments/assets/ac32b8e0-57b2-4359-bf72-091fa09e419d" />
+1. Each node is given a unique identifier.
+2. Each write in the replication log is tagged with the identifiers of all the nodes it has passed through.
+3. When a node receives a data change tagged with its own identifier, it ignores the change, because it has already processed it.
 
-  
+### Problems With Different Topologies
+
+#### Circular and Star Topologies
+
+If one node fails in a circular or star topology, it can interrupt the flow of replication messages. This delays updates to the other leaders.
+
+#### All-to-All Topologies
+
+Some network links may be faster than others. As a result, some replication messages may overtake others.
+
+<img width="605" height="353" alt="Replication messages overtaking one another in an all-to-all topology" src="https://github.com/user-attachments/assets/ac32b8e0-57b2-4359-bf72-091fa09e419d" />
+
+A leader could then receive a change that depends on an earlier write before it has received that earlier write. This is the same ordering problem seen in consistent prefix reads.
+
+---
+
+# Sync Engines and Local-First Software
+
+## 3. Offline Devices as Leaders
+
+Multi-leader replication is also appropriate for applications that need to keep working while disconnected from the internet.
+
+For apps that must support reads and writes offline:
+
+- Changes made offline must be synced with a server and the user's other devices when the device is next online.
+- Every device has a local database replica that acts as a leader and accepts writes.
+- An asynchronous multi-leader replication process, or sync, runs between the replicas on all of the user's devices. A calendar app is one example.
+
+This is multi-leader replication between regions taken to the extreme. Each device is a "region," and the network connection between them is extremely unreliable.
+
+## 4. Real-Time Collaboration, Offline-First, and Local-First Apps
+
+Offline editing and real-time collaboration need similar replication infrastructure.
+
+The application needs to:
+
+1. Capture changes the user makes to a file.
+2. Send them to collaborators immediately if online, or store them locally for later if offline.
+3. Receive changes from collaborators.
+4. Merge those changes into the user's local copy of the file.
+5. Update the UI.
+
+If multiple users change the file concurrently, conflict-resolution logic may be needed to merge their changes.
+
+### Terminology
+
+| Term | Meaning |
+|---|---|
+| Sync engine | A software library that supports this capture, sync, and merge process. |
+| Offline-first | An application that lets the user keep editing a file while offline. |
+| Local-first | Collaborative software that is offline-first and also designed to keep working if its developer shuts down their online services. |
+
+Local-first software can be achieved by using a sync engine with an open standard sync protocol for which multiple service providers are available.
+
+## 5. Pros and Cons of Sync Engines
+
+In most web apps today, we try to keep state on the server rather than the client.
+
+With a sync engine, the client holds persistent state, and communication with the server moves into a background process.
+
+### Advantages
+
+- The app can work offline, because data is stored on the client side in the sync engine.
+- The UI can respond much faster, because the data is local.
+- The programming model for frontend apps is simpler than performing explicit service calls in application code.
+- Real-time collaboration is easier to support. To display other users' edits in real time, the app must receive notifications of those edits and update the UI efficiently. A sync engine combined with a reactive programming model is a good way to do this.
+
+### Limitations
+
+Sync engines work best when the data is stored on the client, which also makes it available offline.
+
+They are not suitable if the user has access to a very large amount of data.
+    
