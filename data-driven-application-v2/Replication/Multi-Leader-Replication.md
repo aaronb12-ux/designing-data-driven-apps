@@ -124,3 +124,34 @@ Sync engines work best when the data is stored on the client, which also makes i
 
 They are not suitable if the user has access to a very large amount of data.
     
+# Dealing With Conflicting Writes
+The biggest problem with multi-leader replication - both in a geo-distributed server-side database and a local-first sync engine is that concurrent writes on different leaders can lead to conflicts that need to be resolved
+
+Example:
+<img width="349" height="233" alt="Screenshot 2026-12-13 at 3 53 24 PM" src="https://github.com/user-attachments/assets/4464620c-ef92-47a9-8f70-5e939e404b41" />
+We say that two writes are concurrent because neither was aware of the other at the the time the write was originally made.
+
+    ## Conflict Avoidance
+        one way to deal with conflicts is to prevent them in the first place
+        we can make sure all writes for a particular record go through the same leader, then conflicts cannot occur, even if the database as a whole is multi-leader.
+
+        Conflict avoidance breaks down if you allow the leader to be changed. This is because a user can perform a write while the change of designated leader is in progress.
+
+        Another example can be generating user ID between two leaders. One leader generated only odd numbers and the other only even numbers.
+
+
+    Last Write Wins (LWW)
+        - Each replica independently accepts writes and assigns a timestamp using its own local physical clock.
+        - With multi-leader replication, different leaders can accept writes concurrently without knowing about each other's writes.
+        - Concurrent writes are writes that have no causal ordering (neither happened as a consequence of the other).
+        - When replicas synchronize, LWW compares timestamps and keeps the write with the highest timestamp.
+        - Problem: Clocks can be slightly out of sync (clock skew), so the highest timestamp doesn't necessarily represent the write that actually happened last.
+            - LWW guarantees a deterministic conflict resolution (assuming a consistent tie-breaking rule), but can discard valid concurrent updates.
+        Key takeaway: LWW uses timestamps to decide which concurrent write wins, but the timestamp doesn't necessarily reflect which write was actually more recent.
+
+
+    Manual Conflict Resolution
+      
+    
+    
+
