@@ -123,35 +123,74 @@ With a sync engine, the client holds persistent state, and communication with th
 Sync engines work best when the data is stored on the client, which also makes it available offline.
 
 They are not suitable if the user has access to a very large amount of data.
-    
+
+---
+
 # Dealing With Conflicting Writes
-The biggest problem with multi-leader replication - both in a geo-distributed server-side database and a local-first sync engine is that concurrent writes on different leaders can lead to conflicts that need to be resolved
 
-Example:
-<img width="349" height="233" alt="Screenshot 2026-12-13 at 3 53 24 PM" src="https://github.com/user-attachments/assets/4464620c-ef92-47a9-8f70-5e939e404b41" />
-We say that two writes are concurrent because neither was aware of the other at the the time the write was originally made.
+The biggest problem with multi-leader replication is conflicting writes. This applies to a geo-distributed server-side database and to a local-first sync engine. Concurrent writes on different leaders can conflict, and the conflicts must be resolved.
 
-    ## Conflict Avoidance
-        one way to deal with conflicts is to prevent them in the first place
-        we can make sure all writes for a particular record go through the same leader, then conflicts cannot occur, even if the database as a whole is multi-leader.
+<img width="349" height="233" alt="Two leaders accepting conflicting writes to the same record" src="https://github.com/user-attachments/assets/4464620c-ef92-47a9-8f70-5e939e404b41" />
 
-        Conflict avoidance breaks down if you allow the leader to be changed. This is because a user can perform a write while the change of designated leader is in progress.
+Two writes are concurrent when neither was aware of the other at the time it was made. Neither happened as a consequence of the other.
 
-        Another example can be generating user ID between two leaders. One leader generated only odd numbers and the other only even numbers.
+## 6. Conflict Avoidance
+
+One way to deal with conflicts is to prevent them in the first place.
+
+If all writes for a particular record go through the same leader, conflicts cannot occur, even if the database as a whole is multi-leader.
+
+Another example is generating user IDs across two leaders. One leader generates only odd numbers and the other only even numbers, so their IDs never collide.
+
+### Where Avoidance Breaks Down
+
+Conflict avoidance stops working if the designated leader for a record can change. A user could perform a write while the change of leader is in progress, so two leaders could accept concurrent writes for the same record.
+
+## 7. Last Write Wins (LWW)
+
+With LWW, each replica independently accepts writes and assigns a timestamp using its own local physical clock.
+
+1. Different leaders accept concurrent writes without knowing about each other's writes.
+2. When the replicas synchronize, LWW compares the timestamps.
+3. It keeps the write with the highest timestamp and discards the others.
+
+Using a consistent tie-breaking rule makes the outcome deterministic. Every replica reaches the same result.
+
+### The Problem: Clock Skew
+
+Clocks on different machines can be slightly out of sync. The highest timestamp therefore does not necessarily belong to the write that actually happened last.
+
+LWW can also silently discard valid concurrent updates.
+
+> LWW uses timestamps to decide which concurrent write wins. The timestamp does not necessarily reflect which write was actually more recent.
+
+## 8. Manual Conflict Resolution
+
+To avoid discarding writes, the database can store all concurrently written values for a record. These values are called siblings.
+
+The next time the record is queried, the database returns all the siblings instead of only the latest value. The application, or the user, then resolves them in whatever way makes sense.
+
+### Problems
+
+- The database API changes. It returns a set of values instead of one value, which can be confusing.
+- Asking users to merge siblings manually is a lot of work.
+- Merging siblings can produce confusing behavior, as in the example below.
+
+<img width="496" height="239" alt="Example of confusing behavior when merging sibling values" src="https://github.com/user-attachments/assets/109670c5-1eda-407f-bb07-b839ae87841a" />
+
+## 9. Automatic Conflict Resolution
+
+The best way to handle conflicts is usually an algorithm that automatically merges concurrent writes into a consistent state.
+
+Automatic resolution ensures that all replicas converge to the same state. Any replicas that have processed the same set of writes end up with the same state, regardless of the order in which the writes arrived.
+
+Combining eventual consistency with this convergence guarantee is known as strong eventual consistency.
+
+LWW is a simple example of a conflict-resolution algorithm, but it can lose data. More sophisticated merge algorithms exist for different types of data. They aim to preserve the intended effect of every update as much as possible and avoid data loss.
+
+## 10. Conflict-Free Replicated Data Types (CRDTs) and Operational Transformation
 
 
-    Last Write Wins (LWW)
-        - Each replica independently accepts writes and assigns a timestamp using its own local physical clock.
-        - With multi-leader replication, different leaders can accept writes concurrently without knowing about each other's writes.
-        - Concurrent writes are writes that have no causal ordering (neither happened as a consequence of the other).
-        - When replicas synchronize, LWW compares timestamps and keeps the write with the highest timestamp.
-        - Problem: Clocks can be slightly out of sync (clock skew), so the highest timestamp doesn't necessarily represent the write that actually happened last.
-            - LWW guarantees a deterministic conflict resolution (assuming a consistent tie-breaking rule), but can discard valid concurrent updates.
-        Key takeaway: LWW uses timestamps to decide which concurrent write wins, but the timestamp doesn't necessarily reflect which write was actually more recent.
-
-
-    Manual Conflict Resolution
-      
     
     
 
